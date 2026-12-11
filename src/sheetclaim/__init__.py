@@ -102,9 +102,17 @@ def _verify_sheet(sheet, claim, expected, region):
             anchors[span.min_row] = sheet.cell(span.min_row, span.min_col)
     years, periods, units = set(), set(), set()
     year_headers = []
+    cumulative = False
+    cumulative_periods = set()
+    quarter_headers = {}
     section = None
     for ri in range(top, row):
         aligned = anchors.get(ri, sheet.cell(ri, col))
+        # A cumulative label applies only to its own column or merged span.
+        label = _label(aligned.value)
+        if re.search(r"(?<!\w)누적(?!\w)", label):
+            cumulative = True
+            evidence[aligned.coordinate] = aligned.value
         year = re.fullmatch(r"(?:FY\s*)?((?:19|20)\d{2})(?:\s*년(?:도)?)?", str(aligned.value or "").strip(), re.I)
         if year:
             evidence[aligned.coordinate] = str(aligned.value)
@@ -116,6 +124,12 @@ def _verify_sheet(sheet, claim, expected, region):
             if not isinstance(header.value, str) or not header.value.strip():
                 continue
             text = _label(header.value)
+            quarters = {int(n) * 3 for n in re.findall(r"(?<!\d)([1-4])\s*분기", text)}
+            if re.search(r"(?:^|[\s당전상])반기(?!\w)", text):
+                quarters.add(6)
+            if quarters:
+                cumulative_periods.update(quarters)
+                quarter_headers[header.coordinate] = header.value
             matches = {n for n, pattern in DURATIONS.items() if re.search(pattern, text)}
             if matches:
                 periods.update(matches)
@@ -134,6 +148,10 @@ def _verify_sheet(sheet, claim, expected, region):
         if isinstance(first.value, str) and first.value.rstrip().endswith((":", "：")):
             if not any(c.value is not None for c in cells[1:]):
                 section = first
+
+    if cumulative:
+        periods = cumulative_periods
+        evidence.update(quarter_headers)
 
     if len(set(year_headers)) > 1:
         return Result("insufficient", ["Multiple year headers; specify one table region"], evidence)
